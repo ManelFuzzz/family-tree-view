@@ -1,72 +1,1731 @@
 <!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<meta name="robots" content="noindex,nofollow,noarchive">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src blob: data:; frame-src blob:; connect-src 'self' blob:; font-src blob: data:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Закрытый семейный архив</title>
-<style id="loader-style">
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4efe5;color:#2f3d37;font:16px/1.6 system-ui,Arial,sans-serif;padding:24px}.load-card{width:min(100%,520px);border:1px solid #d6dacb;padding:42px 32px 32px;background:#fffdf7;box-shadow:0 12px 42px #233c2c14;border-radius:26px;text-align:center}.load-icon{width:64px;height:64px;display:grid;place-items:center;margin:0 auto 22px;background:#e4eedf;border-radius:21px;color:#294a36}.load-card h1{font-size:clamp(23px,6vw,32px);line-height:1.2;margin:0 0 16px}.load-card p{color:#566a5b;margin:0 auto 16px;font-size:16px}.load-card small{display:block;color:#6b7568;margin-top:24px}.load-progress{height:6px;border-radius:99px;background:#e7e9dd;overflow:hidden;margin:22px 0}.load-progress::after{content:'';display:block;width:40%;height:100%;background:#789777;border-radius:999px;animation:move 1.65s ease-in-out infinite alternate}.load-progress[hidden]{display:none}@keyframes move{to{transform:translateX(150%)}}.retry{display:none;border:0;border-radius:12px;padding:12px 20px;background:#345a42;color:#fff;font:inherit;cursor:pointer}.retry.visible{display:inline-block}@media(max-width:480px){.load-card{padding:34px 22px}.load-icon{margin-bottom:20px}}
-</style>
-</head>
-<body>
-<main class="load-card" id="archive-loader" aria-live="polite">
-<div class="load-icon" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 32 32" fill="none"><rect x="6.5" y="14" width="19" height="14" rx="3" stroke="currentColor" stroke-width="2"/><path d="M11 14V9a5 5 0 0 1 10 0v5M16 20v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
-<h1>Закрытый семейный архив</h1>
-<p id="load-message">Проверяем ссылку…</p>
-<div class="load-progress" id="load-progress" hidden></div>
-<button type="button" class="retry" id="retry">Попробовать ещё раз</button>
-<small>Откройте полную личную ссылку. Не передавайте её незнакомым людям.</small>
-</main>
-<script>
-'use strict';
-(() => {
-const msg=document.getElementById('load-message'),progress=document.getElementById('load-progress'),retry=document.getElementById('retry');
-retry.addEventListener('click',()=>location.reload());
-const fail=(text,canRetry=false)=>{msg.textContent=text;progress.hidden=true;retry.classList.toggle('visible',canRetry);};
-function decode64(s){const c=atob(s),a=new Uint8Array(c.length);for(let i=0;i<c.length;i++)a[i]=c.charCodeAt(i);return a;}
-function decodeKey(){let fragment=location.hash.slice(1);if(fragment.startsWith('key='))fragment=fragment.slice(4);if(!/^[A-Za-z0-9_-]{43}$/.test(fragment))return null;const arr=decode64(fragment.replace(/-/g,'+').replace(/_/g,'/')+'=');return arr.length===32?arr:null;}
-const te=new TextEncoder(),td=new TextDecoder('utf-8',{fatal:true});
-const urls=[];
-function makeURL(bytes,mime){const u=URL.createObjectURL(new Blob([bytes],{type:mime}));urls.push(u);return u;}
-function readText(f){return td.decode(decode64(f.data));}
-function appendScript(f){return new Promise((ok,err)=>{const s=document.createElement('script');s.src=makeURL(decode64(f.data),'text/javascript');s.onload=ok;s.onerror=()=>err(new Error('Cannot initialize archive script'));document.body.appendChild(s);});}
-function addCSS(f){return new Promise((ok,err)=>{const s=document.createElement('link');s.rel='stylesheet';s.href=makeURL(decode64(f.data),'text/css');s.onload=ok;s.onerror=()=>err(new Error('Cannot load archive styling'));document.head.appendChild(s);});}
-function rewriteAssetRefs(value,map,seen=new WeakSet()){
- if(!value||typeof value!=='object'||seen.has(value))return;
- seen.add(value);
- for(const k of Object.keys(value)){const v=value[k];if(typeof v==='string'&&Object.prototype.hasOwnProperty.call(map,v))value[k]=map[v];else if(v&&typeof v==='object')rewriteAssetRefs(v,map,seen);}
-}
-async function openArchive(){
- const keyBytes=decodeKey();if(!keyBytes){fail('Нужна полная личная ссылка. Попросите отправителя переслать её целиком.');return;}
- if(!globalThis.crypto?.subtle){fail('Для открытия необходим современный браузер и защищённая HTTPS-ссылка.');return;}
- msg.textContent='Загружаем зашифрованные материалы…';progress.hidden=false;
- let buffer;
- try {const response=await fetch(new URL('archive.bin',location.href),{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});if(!response.ok)throw new Error('Unavailable');buffer=new Uint8Array(await response.arrayBuffer());if(buffer.length<40||String.fromCharCode(...buffer.slice(0,4))!=='FAM1')throw new Error('Invalid archive');}
- catch(e){keyBytes.fill(0);fail('Не удалось загрузить архив. Проверьте подключение к интернету и попробуйте ещё раз.',true);return;}
- msg.textContent='Открываем семейное дерево…';
- let pack;
- try {const key=await crypto.subtle.importKey('raw',keyBytes,{name:'AES-GCM'},false,['decrypt']);keyBytes.fill(0);const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:buffer.slice(4,16),additionalData:te.encode('family-archive-v1'),tagLength:128},key,buffer.subarray(16));pack=JSON.parse(td.decode(clear));}
- catch(e){keyBytes.fill(0);fail('Ключ не подходит или архив повреждён. Пожалуйста, откройте исходную полную ссылку.');return;}
- try {
-  const files=pack.files;if(pack.format!==1||!files||typeof files!=='object')throw new Error('Invalid package');
-  const required=['index.html','style.css','data.js','tree-data.js','tree.js','app.js'];for(const f of required){if(!files[f]||typeof files[f].data!=='string')throw new Error('Incomplete archive');}
-  const assets=Object.create(null);for(const [path,f] of Object.entries(files)){if(!path.startsWith('assets/'))continue;if(!/^assets\/[A-Za-z0-9_.-]+$/.test(path))throw new Error('Asset name');let bytes=decode64(f.data),mime=f.mime||'application/octet-stream';if(path.endsWith('.html')){mime='text/html;charset=utf-8';const t=td.decode(bytes);const ref='<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; style-src \'unsafe-inline\'; font-src data:; script-src \'none\'; form-action \'none\'; base-uri \'none\'">';bytes=te.encode(/<head\b[^>]*>/i.test(t)?t.replace(/<head\b[^>]*>/i,x=>x+ref):'<!doctype html><html lang="ru"><head><meta charset="utf-8">'+ref+'</head><body>'+t+'</body></html>');}assets[path]=makeURL(bytes,mime);}
-  const parsed=new DOMParser().parseFromString(readText(files['index.html']),'text/html');parsed.querySelectorAll('script').forEach(el=>el.remove());
-  // Load original CSS before displaying its document body. No application assets are network paths.
-  await addCSS(files['style.css']);
-  document.getElementById('loader-style').remove();document.title=parsed.title;document.body.replaceChildren(...Array.from(parsed.body.childNodes).map(n=>document.importNode(n,true)));
-  await appendScript(files['data.js']);await appendScript(files['tree-data.js']);
-  if(!window.DATABASE)throw new Error('Archive data failed');rewriteAssetRefs(window.DATABASE,assets);
-  await appendScript(files['tree.js']);await appendScript(files['app.js']);
-  // Blob URLs belong to this session only. Retain them until page unload for linked scans/PDFs.
-  window.addEventListener('pagehide',e=>{if(!e.persisted)for(const u of urls)URL.revokeObjectURL(u);},{once:true});
- } catch(e){for(const u of urls)URL.revokeObjectURL(u);document.title='Закрытый семейный архив';document.body.textContent='Не удалось показать дерево. Обновите страницу. Если проблема повторяется, попросите отправителя проверить ссылку.';}
-}
-openArchive();
-})();
-</script>
-</body>
-</html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'"><title>Исторический архив — Башкирское Предуралье</title><style>:root{color-scheme:light;--ink:#1d302d;--muted:#536965;--paper:#f5f7f3;--accent:#25675a;--line:#cbd9d1;--card:#fff}*{box-sizing:border-box}body{margin:0;background:var(--paper);font:16px/1.55 system-ui,sans-serif;color:var(--ink)}.wrap{max-width:1180px;margin:auto;padding:1.2rem 1.4rem}header{background:#173f37;color:#fff;padding:1.1rem 0 1.3rem}header h1{font-size:clamp(2rem,4vw,3.8rem);line-height:1.06;margin:.4rem 0}header p{max-width:48rem;font-size:1.08rem}.eyebrow{text-transform:uppercase;letter-spacing:.08em;font-weight:650;font-size:.85rem;color:#c0e0d4}.counts{display:flex;flex-wrap:wrap;gap:.45rem}.counts span{border:1px solid #86b1a3;padding:.45rem .8rem;border-radius:20px}.notice{background:#e2eee7;border:1px solid #afccba;border-radius:16px;padding:1rem 1.3rem;margin-bottom:1.2rem}.notice p{margin:.35rem 0 0}nav{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem}button,select,input{font:inherit;color:inherit}button{border:1px solid var(--line);border-radius:10px;padding:.65rem .9rem;background:white;cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e6a959;outline-offset:3px}nav button[aria-selected="true"]{background:var(--accent);color:#fff}#filter{display:grid;grid-template-columns:1fr 1fr;gap:.5rem 1rem;margin-bottom:1.25rem}#filter label{font-weight:600}input,select{width:100%;border:1px solid var(--line);padding:.75rem;border-radius:10px;background:white;min-width:0}#q{grid-row:2;grid-column:1}#group{grid-row:2;grid-column:2}.panel{background:#fff;border:1px solid var(--line);border-radius:16px;padding:1rem;margin:1rem 0}.panel h2{margin:.25rem 0;font-size:1.35rem}.panel p{color:var(--muted);margin:.4rem 0 1rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:.6rem}.card{width:100%;text-align:left;min-width:0;background:var(--card);border-radius:12px;padding:.75rem;line-height:1.3;overflow-wrap:anywhere;box-shadow:0 1px 3px #0e312011}.card strong{display:block;font-size:1.03rem}.card small{display:block;color:var(--muted);font-size:.875rem;margin:.4rem 0}.card span{font-size:.875rem;color:var(--accent)}.family-tree{display:grid;gap:.7rem}.treelevel{border-left:3px solid #9db9a8;padding-left:.8rem;margin-left:.65rem}.treelevel label{display:block;font-weight:650;margin-bottom:.3rem;color:var(--muted)}.treelevel .grid{margin-left:0}.source{border-bottom:1px solid var(--line);padding:.8rem 0}.source:last-child{border:0}.source a,a{color:var(--accent);font-weight:650;overflow-wrap:anywhere}dialog{border:none;background:white;border-radius:16px;width:min(760px,94vw);max-height:90dvh;padding:1.3rem;overflow:auto;box-shadow:0 15px 65px #0005}dialog::backdrop{background:#142c28b8}.close{float:right}dialog h2{margin-top:.25rem;overflow-wrap:anywhere}dialog p{overflow-wrap:anywhere}.rel{background:#edf4ef;padding:.75rem;border-radius:12px}footer{color:var(--muted)}@media(max-width:600px){.wrap{padding:.9rem}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}#filter{grid-template-columns:1fr}#q,#group{grid-row:auto;grid-column:auto}.panel{padding:.75rem}.treelevel{margin-left:.1rem;padding-left:.45rem}nav{gap:.35rem}nav button{font-size:.9rem;padding:.55rem .65rem}}
+</style></head><body>
+<header><div class="wrap"><span class="eyebrow">Историческое исследование</span><h1>Семьи Башкирского Предуралья</h1><p>Ревизские сказки, опубликованные переписи и исторические списки XIX — начала XX века.</p><div id="counts" class="counts"></div></div></header>
+<main class="wrap">
+<section class="notice"><strong>Открытая историческая версия</strong><p>Здесь собраны только исторические записи и открытые источники. Современная родословная, семейные рассказы и частные материалы не публикуются. Совпадение имени или фамилии не означает доказанного родства. Линии на схеме показывают отдельные исторические семьи, а не связь между всеми семьями.</p></section>
+<nav aria-label="Разделы"><button data-view="tree" aria-selected="true">Исторические семьи</button><button data-view="people" aria-selected="false">Именной указатель</button><button data-view="sources" aria-selected="false">Источники</button></nav>
+<section id="filter"><label for="q">Поиск по имени, селению или дате</label><input id="q" type="search" placeholder="Например, Яушево"><label for="group">Историческая группа</label><select id="group"><option value="">Все группы</option></select></section>
+<section id="content" aria-live="polite"></section></main>
+<footer class="wrap">Исторические записи и библиографические ссылки • Доказанные связи и рабочие гипотезы разделены.</footer>
+<dialog id="detail" aria-labelledby="detailTitle"><button class="close" id="close" aria-label="Закрыть карточку">Закрыть</button><div id="detailBody"></div></dialog>
+<script>window.HISTORY={
+  "groups": [
+    {
+      "id": "yaush",
+      "title": "Яушево: семья №5 в 1816 и 1850",
+      "note": "Имена и отмеченные родственные формулы в двух ревизиях. Исторический двор не соединён с современными семьями."
+    },
+    {
+      "id": "bala",
+      "title": "Бала-Четырман: главы хозяйств 1917",
+      "note": "Самостоятельные семьи; совпадение фамилии не доказывает родство."
+    },
+    {
+      "id": "kusk",
+      "title": "Четырманова: семья №13 в 1850",
+      "note": "Исторические братья и дети по оригиналу. Чтение фамилии и разночтения сохранены."
+    },
+    {
+      "id": "other",
+      "title": "Другие исторические семьи Четырмана и Сарайсы",
+      "note": "Отдельные поселения и дворы. Не объединять только по фамилии."
+    },
+    {
+      "id": "kin",
+      "title": "Салишевы: Айтуган — Яушево",
+      "note": "Архивная публикация 1843, ревизские сведения 1850 и поздняя шежере. Исторические совпадения отмечены отдельно."
+    },
+    {
+      "id": "ras",
+      "title": "Ташбукан: семья Расула 1834–1850",
+      "note": "Две ревизии дают тот же порядок имён и возрастные переходы; география 1834 без уточнения, 1850 Верхний Ташбукан."
+    },
+    {
+      "id": "tash",
+      "title": "Другие исторические лица Ташбукана",
+      "note": "Разные записи Верхнего и Нижнего Ташбукана. Возможное тождество не устанавливает родство."
+    },
+    {
+      "id": "sh",
+      "title": "Опубликованные исторические шежере",
+      "note": "Вторичная публикация исторических поколений, не равна актовой записи."
+    }
+  ],
+  "sources": {
+    "rev": {
+      "title": "Ревизские сказки — публичное архивное зеркало",
+      "url": "https://disk.yandex.ru/d/yfcbS0pYPqCkeg",
+      "note": "НА РБ И-138/2: исторические оригиналы, листы указаны в карточках."
+    },
+    "inv": {
+      "title": "Электронная опись И-138/2",
+      "url": "https://inv.velikie.org/archive/narb-bash/i-138/2/",
+      "note": "Вспомогательный указатель, не именные записи."
+    },
+    "yurm": {
+      "title": "История башкирских родов. Юрматы. Том 30, часть I, 2018",
+      "url": "https://www.academia.edu/37304348/",
+      "note": "Научная публикация архивных списков и исторических шежере; не смешивать эти типы источников."
+    },
+    "bala": {
+      "title": "Перепись Бала-Четырмана 1917, Р-473/1/4537",
+      "url": "https://basharchive.ru/census/1917/13940/",
+      "note": "Подворный учёт; имена детей в большинстве строк не указаны."
+    },
+    "tash": {
+      "title": "Перепись Верхнего Ташбукана 1917, Р-473/1/4248",
+      "url": "https://basharchive.ru/census/1917/13723/",
+      "note": "Имена глав хозяйств, возраст и состав двора."
+    },
+    "kyp": {
+      "title": "Кыпчак, том 34, часть 3, 2019",
+      "url": "https://www.academia.edu/41648782/",
+      "note": "Опубликованная перепись 1920, не открытый оригинал карточки."
+    },
+    "enmesh": {
+      "title": "«Еңмеш», опубликованный исторический очерк, 2013",
+      "url": "https://bash.bashgazet.ru/litiratura/print:page,1,9036-emesh.html",
+      "note": "Историческая шежере: вторичная публикация, не акт родства."
+    },
+    "rsl": {
+      "title": "РГБ — список раненых, 1915, стр. 21196",
+      "url": "https://viewer.rsl.ru/rsl01004358848?page=236",
+      "note": "Печатный список, строка 1325; исторический источник."
+    },
+    "rodnov": {
+      "title": "М. И. Роднов. Сельский мулла башкирского Предуралья",
+      "url": "https://posredi.ru/blog04_6_muslim_selskiy_mulla_st-rodnov.html",
+      "note": "Опубликованное историческое сопоставление духовенства и переписи."
+    },
+    "imam": {
+      "title": "Опись И-295/5, дело 2537",
+      "url": "https://inv.velikie.org/archive/narb-bash/i-295/5/page3.htm",
+      "note": "Заголовок дела об избрании имама в Нижней Тажбукановой; не сам документ."
+    },
+    "war": {
+      "title": "Книга Памяти: Сайфетдин Загретдинович Кускильдин",
+      "url": "https://pamyat-naroda.ru/heroes/memorial-chelovek_pechatnoi_knigi_pamyati400367368/",
+      "note": "Именная опубликованная историческая запись; не основание отождествлять других лиц."
+    },
+    "land": {
+      "title": "РГИА, микрофильмы Крестьянского поземельного банка",
+      "url": "https://f.velikie.org/rgia-592/rgia-592-35-ufimskaya--sterlitamakskij.zip",
+      "note": "Д.963, 1892–1893, покупатели Полыновского товарищества. Приговор продавцов не найден в просмотренных кадрах."
+    },
+    "geog": {
+      "title": "Географические указатели ревизий и переписи",
+      "url": "https://disk.yandex.ru/d/XAKR5xsDgY0vIw",
+      "note": "Каталоги, не первичные именные акты."
+    },
+    "novos": {
+      "title": "Ново-Айтуган, перепись 1917",
+      "url": "https://basharchive.ru/census/1917/13785/",
+      "note": "Р-473/1/4426; точный каталожный маршрут, оригинал не прочитан."
+    },
+    "article": {
+      "title": "Хозяйство горно-лесных башкир Южного Урала в условиях гражданской войны",
+      "url": "https://sciup.org/hozjajstvo-gorno-lesnyh-bashkir-juzhnogo-urala-v-uslovijah-grazhdanskoj-vojny-148327191",
+      "note": "Перепись 1920 и местные промыслы; прим.24. Не именной список."
+    }
+  },
+  "records": [
+    {
+      "rid": "h1",
+      "name": "Ильбактыш",
+      "date": "1816",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/309, кадр 0592, внизу разворота · НА РБ, И-138/2/314, кадр 0004, вверху разворота",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": []
+    },
+    {
+      "rid": "h2",
+      "name": "Сейфулла Илбактин",
+      "date": "1816",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/309, кадр 0592, внизу разворота · НА РБ, И-138/2/314, кадр 0004, вверху разворота · НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h1"
+      ]
+    },
+    {
+      "rid": "h3",
+      "name": "Ишбулды Илбактин",
+      "date": "1816 · 1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/309, кадр 0592, внизу разворота · НА РБ, И-138/2/314, кадр 0004, вверху разворота · НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h1"
+      ]
+    },
+    {
+      "rid": "h4",
+      "name": "Ишкильды Илбактин",
+      "date": "1816 · 1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/309, кадр 0592, внизу разворота · НА РБ, И-138/2/314, кадр 0004, вверху разворота · НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h1"
+      ]
+    },
+    {
+      "rid": "h5",
+      "name": "Ишкул Илбактин",
+      "date": "1816 · 1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/309, кадр 0592, внизу разворота · НА РБ, И-138/2/314, кадр 0004, вверху разворота · НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373 · НА РБ, И-138/2/660, л. 369 об. и 370, кадр 0374",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h1"
+      ]
+    },
+    {
+      "rid": "h6",
+      "name": "Ишберды",
+      "date": "1816 · 1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/309, кадр 0592, внизу разворота · НА РБ, И-138/2/314, кадр 0004, вверху разворота · НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h3"
+      ]
+    },
+    {
+      "rid": "h7",
+      "name": "Ишмурат",
+      "date": "1816 · 1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/309, кадр 0592, внизу разворота · НА РБ, И-138/2/314, кадр 0004, вверху разворота · НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h3"
+      ]
+    },
+    {
+      "rid": "h8",
+      "name": "Ишнияз",
+      "date": "1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h4"
+      ]
+    },
+    {
+      "rid": "h9",
+      "name": "Кутлузаман",
+      "date": "1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h8"
+      ]
+    },
+    {
+      "rid": "h10",
+      "name": "Якуп",
+      "date": "1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/660, л. 369 об. и 370, кадр 0374",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h5"
+      ]
+    },
+    {
+      "rid": "h11",
+      "name": "Ишкуват",
+      "date": "1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/660, л. 369 об. и 370, кадр 0374",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h5"
+      ]
+    },
+    {
+      "rid": "h12",
+      "name": "Байбулат",
+      "date": "1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/660, л. 369 об. и 370, кадр 0374",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h5"
+      ]
+    },
+    {
+      "rid": "h13",
+      "name": "Аюп",
+      "date": "1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h6"
+      ]
+    },
+    {
+      "rid": "h14",
+      "name": "Исмагил",
+      "date": "1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/660, л. 368 об. и 369, кадр 0373",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h7"
+      ]
+    },
+    {
+      "rid": "h15",
+      "name": "Ишназар",
+      "date": "1850",
+      "place": "деревня Яушева, Стерлитамакский уезд, Оренбургская губерния",
+      "group": "yaush",
+      "fact": "Ревизские сказки Яушевой 1816/1850 (И-138/2/309, /314, /660). НА РБ, И-138/2/660, л. 369 об. и 370, кадр 0374",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "Историческая семейная запись; чтение имени и возрастов проверяется по разворотам.",
+      "parents": [
+        "h5"
+      ]
+    },
+    {
+      "rid": "h16",
+      "name": "Ишбулат Ильбактин",
+      "date": "1917",
+      "place": "Ново-Яушево, Четырмановская волость, Стерлитамакский уезд",
+      "group": "yaush",
+      "fact": "Перепись Ново-Яушева, 1917. Р-473/1/4573, карточка 61, кадр 27. Самостоятельный двор; не установленная преемственность с семьёй №5.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h17",
+      "name": "Габайдулла (Габадулла) Салишев",
+      "date": "≈1869",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 19. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h18",
+      "name": "Габдулла Салишев",
+      "date": "≈1867",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 22. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h19",
+      "name": "Загритдин Кускильдин",
+      "date": "50 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр121. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h20",
+      "name": "Гильман Салишев",
+      "date": "90 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 13. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h21",
+      "name": "Карим Салишев",
+      "date": "56 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 15. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h22",
+      "name": "Файзулла Салишев",
+      "date": "55 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 16. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h23",
+      "name": "Темиргалий Селишев",
+      "date": "22 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 17. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h24",
+      "name": "Баймурза Салишев",
+      "date": "41 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 18. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h25",
+      "name": "Салим Салишев",
+      "date": "60 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 20. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h26",
+      "name": "Тухватулла Салишев",
+      "date": "52 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 21. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h27",
+      "name": "Батритдин Салишев",
+      "date": "17 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 23. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h28",
+      "name": "Назмитдин Салишев",
+      "date": "56 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 24. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h29",
+      "name": "Бурхаметдин Салишев",
+      "date": "70 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 25. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h30",
+      "name": "Валий Салишев",
+      "date": "60 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 26. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h31",
+      "name": "Гиляжитдин Салишев",
+      "date": "65 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 27. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h32",
+      "name": "Рамазан Салишев",
+      "date": "48 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 28. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h33",
+      "name": "Сираитдин Кускильдин",
+      "date": "32 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 58. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h34",
+      "name": "Муксин Кускильдин",
+      "date": "44 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 80. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h35",
+      "name": "Баймухан Кускильдин",
+      "date": "30 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 81. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h36",
+      "name": "Малих Кускильдин",
+      "date": "58 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 85. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h37",
+      "name": "Мукмин Кускильдинов",
+      "date": "48 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 95. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h38",
+      "name": "Бахтигирей Кускильдин",
+      "date": "45 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 99. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h39",
+      "name": "Хафиз Кускильдин",
+      "date": "38 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 106. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h40",
+      "name": "Бахтигани Кускильдин",
+      "date": "38 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 112. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h41",
+      "name": "Мух-Рафим Кускильдин",
+      "date": "58 лет в 1917",
+      "place": "Бала-Четырман",
+      "group": "bala",
+      "fact": "Перепись 1917; Р-473/1/4537, кадр 114. Исторический глава отдельного хозяйства.",
+      "sources": [
+        "bala",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h42",
+      "name": "Ишимбет Кускильдин",
+      "date": "1843",
+      "place": "Бала-Четырман",
+      "group": "other",
+      "fact": "Юрматы, с.365: казаки VII кантона, юрта №21; 1826, 1831–33, всего 4 раза. Возраст и вступление не заполнены.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h43",
+      "name": "Юмагужа Ку[ч/с]кильдин",
+      "date": "умер 1835",
+      "place": "Четырманова (историческое название)",
+      "group": "kusk",
+      "fact": "И-138/2/660, f0314, л.309об.–310: прежний возраст 85, умер 1835; брат Бикбулат.",
+      "sources": [
+        "rev",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h44",
+      "name": "Бикбулат Ку[ч/с]кильдин",
+      "date": "умер 1850",
+      "place": "Четырманова (историческое название)",
+      "group": "kusk",
+      "fact": "И-138/2/660, f0314: есаул, брат Юмагужи, прежний возраст50; умер1850. Юрматы с.404/407 — историческая публикация одноимённой строки.",
+      "sources": [
+        "rev",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h45",
+      "name": "Тимиргали Бикбулатов",
+      "date": "5→21 (1850)",
+      "place": "Четырманова (историческое название)",
+      "group": "kusk",
+      "fact": "И-138/2/660, f0314: сын Бикбулата от первой жены, 5→21. В продолжении иное написание имени.",
+      "sources": [
+        "rev",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": [
+        "h44"
+      ]
+    },
+    {
+      "rid": "h46",
+      "name": "Тимирбулата Бикбулатов (запись f0315)",
+      "date": "1850",
+      "place": "Четырманова (историческое название)",
+      "group": "kusk",
+      "fact": "f0315: буквальная форма Тимирбулата Бикбулатова; тождество с Тимиргали спорно.",
+      "sources": [
+        "rev",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h47",
+      "name": "Сеитгали",
+      "date": "1 год в 1850",
+      "place": "Четырманова (историческое название)",
+      "group": "kusk",
+      "fact": "f0315: сын Тимирбулата от первой жены, новорожденный, 1 год.",
+      "sources": [
+        "rev",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": [
+        "h46"
+      ]
+    },
+    {
+      "rid": "h48",
+      "name": "Ахас[?] Ку[ч/с]кильдин",
+      "date": "умер 1842",
+      "place": "Четырманова (историческое название)",
+      "group": "kusk",
+      "fact": "f0315: другой сын Бикбулата от второй жены, прежний возраст1, умер1842; имя требует сверки.",
+      "sources": [
+        "rev",
+        "yurm"
+      ],
+      "relation": "",
+      "parents": [
+        "h44"
+      ]
+    },
+    {
+      "rid": "h49",
+      "name": "Алтынгужа Бикбулатов",
+      "date": "40 лет в 1917",
+      "place": "Старо-Четырман",
+      "group": "other",
+      "fact": "Юрматы, с.738–739: самостоятельный двор Старо-Четырмана; старый шифр Р473/1/4512, новый /4586.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h50",
+      "name": "Шамситди[н] Бикбулатов",
+      "date": "60 лет в 1917",
+      "place": "Старо-Четырман",
+      "group": "other",
+      "fact": "Юрматы, с.738–739: самостоятельный двор Старо-Четырмана; старый шифр Р473/1/4512, новый /4586.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h51",
+      "name": "Кульниса Бикбулатова",
+      "date": "35 лет в 1917",
+      "place": "Старо-Четырман",
+      "group": "other",
+      "fact": "Юрматы, с.738–739: самостоятельный двор Старо-Четырмана; старый шифр Р473/1/4512, новый /4586.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h52",
+      "name": "Гилязитдин Кускильдин",
+      "date": "65 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h53",
+      "name": "Хубутдин Кускильдин",
+      "date": "33 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h54",
+      "name": "Биктимир Кускильдин",
+      "date": "44 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h55",
+      "name": "Араслангалий Кускильдин",
+      "date": "37 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h56",
+      "name": "Субханкул Кускильдин",
+      "date": "49 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h57",
+      "name": "Гузеир Кускильдин",
+      "date": "49 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h58",
+      "name": "Исламгул Кускильдин",
+      "date": "40 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h59",
+      "name": "Сейфулла Кускильдин",
+      "date": "58 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h60",
+      "name": "Исянгул Кускильдин",
+      "date": "35 лет в 1917",
+      "place": "Сарайсы, Карагушевская волость",
+      "group": "other",
+      "fact": "Юрматы, с.580–582: отдельный хозяйственный глава Сарайсы; Р473/1/4040, современный /4118.",
+      "sources": [
+        "yurm",
+        "geog"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h61",
+      "name": "Кинзебай Салишев",
+      "date": "52 года в 1843",
+      "place": "Айтуганова (1843); Яушево (1850)",
+      "group": "kin",
+      "fact": "Юрматы с.332: возраст52, жена Ильбана, 8 сыновей; служебные сведения 1809/1821. Айтуганова; поздняя публикация и ревизии 1850 — историческая проверка.",
+      "sources": [
+        "yurm",
+        "rev",
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h62",
+      "name": "Ильбана",
+      "date": "1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: жена Кинзебая. Материнство всех восьми сыновей не следует автоматически.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h63",
+      "name": "Абдулгафар Кинзебаев",
+      "date": "27 лет в 1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: назван среди восьми сыновей Кинзебая. Форма отчества в карточке служит обозначением указанной родственной формулы.",
+      "sources": [
+        "yurm",
+        "rev"
+      ],
+      "relation": "",
+      "parents": [
+        "h61"
+      ]
+    },
+    {
+      "rid": "h64",
+      "name": "Аллаберда Кинзебаев",
+      "date": "25 лет в 1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: назван среди восьми сыновей Кинзебая. Форма отчества в карточке служит обозначением указанной родственной формулы.",
+      "sources": [
+        "yurm",
+        "rev"
+      ],
+      "relation": "",
+      "parents": [
+        "h61"
+      ]
+    },
+    {
+      "rid": "h65",
+      "name": "Зиянберда Кинзебаев",
+      "date": "23 лет в 1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: назван среди восьми сыновей Кинзебая. Форма отчества в карточке служит обозначением указанной родственной формулы.",
+      "sources": [
+        "yurm",
+        "rev"
+      ],
+      "relation": "",
+      "parents": [
+        "h61"
+      ]
+    },
+    {
+      "rid": "h66",
+      "name": "Ягофер Кинзебаев",
+      "date": "22 лет в 1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: назван среди восьми сыновей Кинзебая. Форма отчества в карточке служит обозначением указанной родственной формулы.",
+      "sources": [
+        "yurm",
+        "rev"
+      ],
+      "relation": "",
+      "parents": [
+        "h61"
+      ]
+    },
+    {
+      "rid": "h67",
+      "name": "Мухаметжан Кинзебаев",
+      "date": "18 лет в 1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: назван среди восьми сыновей Кинзебая. Форма отчества в карточке служит обозначением указанной родственной формулы.",
+      "sources": [
+        "yurm",
+        "rev"
+      ],
+      "relation": "",
+      "parents": [
+        "h61"
+      ]
+    },
+    {
+      "rid": "h68",
+      "name": "Ахметжан Кинзебаев",
+      "date": "15 лет в 1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: назван среди восьми сыновей Кинзебая. Форма отчества в карточке служит обозначением указанной родственной формулы.",
+      "sources": [
+        "yurm",
+        "rev"
+      ],
+      "relation": "",
+      "parents": [
+        "h61"
+      ]
+    },
+    {
+      "rid": "h69",
+      "name": "Газизулла Кинзебаев",
+      "date": "13 лет в 1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: назван среди восьми сыновей Кинзебая. Форма отчества в карточке служит обозначением указанной родственной формулы.",
+      "sources": [
+        "yurm",
+        "rev"
+      ],
+      "relation": "",
+      "parents": [
+        "h61"
+      ]
+    },
+    {
+      "rid": "h70",
+      "name": "Мухамет Кинзебаев",
+      "date": "7 лет в 1843",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.332: назван среди восьми сыновей Кинзебая. Форма отчества в карточке служит обозначением указанной родственной формулы.",
+      "sources": [
+        "yurm",
+        "rev"
+      ],
+      "relation": "",
+      "parents": [
+        "h61"
+      ]
+    },
+    {
+      "rid": "h71",
+      "name": "Гурфан[?] / Ғирфан",
+      "date": "8 лет в 1850 (~1842)",
+      "place": "Яушево / Ново-Яушево",
+      "group": "kin",
+      "fact": "Ревизия 1850: у Ягафера сын Гурфан[?], 8 лет. Очерк «Еңмеш» называет Ғирфана 1842. Согласующиеся признаки, но чтение имени требует проверки.",
+      "sources": [
+        "rev",
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": [
+        "h66"
+      ]
+    },
+    {
+      "rid": "h72",
+      "name": "Шалишев Янгирей",
+      "date": "40 лет в 1917",
+      "place": "Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.732 №56: 40 лет, сын14. Возможное совпадение с Йыһангәрәй из шежере, имя сына в переписи не названо.",
+      "sources": [
+        "yurm",
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h73",
+      "name": "Ибраһим (по шежере)",
+      "date": "1904–1937",
+      "place": "Ново-Яушево",
+      "group": "kin",
+      "fact": "Историческая шежере «Еңмеш»: Ибраһим 1904–1937. Не отождествлять с безымянным сыном Янгирея.",
+      "sources": [
+        "yurm",
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h74",
+      "name": "Шалишев Сахкирей",
+      "date": "39 лет в 1917",
+      "place": "Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.730 №6: 39 лет. Возможное созвучие с Сәхипгәрәй, не тождество.",
+      "sources": [
+        "yurm",
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h75",
+      "name": "Салишев Кунаккул",
+      "date": "42 года в 1917",
+      "place": "Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.730 №18: 42 года, сын6. Не отождествлять с Куникулом из другого селения.",
+      "sources": [
+        "yurm",
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h76",
+      "name": "Салишев Кадрбирды",
+      "date": "34 года в 1917",
+      "place": "Ново-Яушево",
+      "group": "kin",
+      "fact": "Юрматы с.731 №34: 34 года. Самостоятельный двор.",
+      "sources": [
+        "yurm",
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h77",
+      "name": "Куникул Альбердин Салишев",
+      "date": "10.02.1915",
+      "place": "Н.-Ойтуганов., Покровская волость",
+      "group": "kin",
+      "fact": "РГБ: №1325, печ.21196, рядовой, женат, ранение 10.02.1915. Другое селение — Н.-Ойтуганов.",
+      "sources": [
+        "rsl",
+        "novos"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h78",
+      "name": "Расул[ъ] С[я?]миров[ъ]",
+      "date": "умер 1823",
+      "place": "Ташбуканова",
+      "group": "ras",
+      "fact": "1834 список 8, f135, семья №2: прежний возраст55, умер1823. Отчество/фамильная форма не окончательна. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h79",
+      "name": "Хамит Расул[ь?]ев",
+      "date": "умер 1849",
+      "place": "Верхний Ташбукан",
+      "group": "ras",
+      "fact": "1834 28→46, 1850 прежний46, умер1849. Сын Расула, сотник. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h78"
+      ]
+    },
+    {
+      "rid": "h80",
+      "name": "Гумер Хамитов",
+      "date": "умер 1835",
+      "place": "Верхний Ташбукан",
+      "group": "ras",
+      "fact": "1834 10→28, 1850 прежний28, умер1835, сын Хамита. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h79"
+      ]
+    },
+    {
+      "rid": "h81",
+      "name": "Кагарман Хамитов",
+      "date": "15→31 в 1850",
+      "place": "Верхний Ташбукан",
+      "group": "ras",
+      "fact": "1834 новорожденный→15, 1850 15→31; сын Хамита. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h79"
+      ]
+    },
+    {
+      "rid": "h82",
+      "name": "Абдулхаким Расул[ь?]ев",
+      "date": "умер 1836",
+      "place": "Верхний Ташбукан",
+      "group": "ras",
+      "fact": "1834 8→26, 1850 прежний26, умер1836; сын Расула. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h78"
+      ]
+    },
+    {
+      "rid": "h83",
+      "name": "Абдулкадыр Расул[ь?]ев",
+      "date": "23→39 в 1850",
+      "place": "Верхний Ташбукан",
+      "group": "ras",
+      "fact": "1834 5→23, 1850 23→39; сын Расула. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h78"
+      ]
+    },
+    {
+      "rid": "h84",
+      "name": "Мухаметшариф Расул[ь?]ев",
+      "date": "умер 1837",
+      "place": "Верхний Ташбукан",
+      "group": "ras",
+      "fact": "1834 2→20, 1850 прежний20, умер1837; сын Расула. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h78"
+      ]
+    },
+    {
+      "rid": "h85",
+      "name": "М[а?]дина",
+      "date": "8 лет в 1850",
+      "place": "Верхний Ташбукан",
+      "group": "ras",
+      "fact": "1850: дочь Абдулкадыра, 8 лет, чтение имени спорно. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h83"
+      ]
+    },
+    {
+      "rid": "h86",
+      "name": "М[а?]лика",
+      "date": "5 лет в 1850",
+      "place": "Верхний Ташбукан",
+      "group": "ras",
+      "fact": "1850: дочь Абдулкадыра, 5 лет, чтение имени спорно. НА РБ И-138/2/539е f135 и И-138/2/664 f782–783.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h83"
+      ]
+    },
+    {
+      "rid": "h87",
+      "name": "Зари[ф/п] Кутлугильдин",
+      "date": "28 лет в 1917",
+      "place": "Верхний Ташбукан",
+      "group": "tash",
+      "fact": "Перепись 1917, кадр18: 28 лет, жена24, сын3. Чтение Зари[ф/п] условно.",
+      "sources": [
+        "tash",
+        "rodnov"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h88",
+      "name": "Габдиссамат Кабиров",
+      "date": "60 лет в 1917",
+      "place": "Верхний Ташбукан",
+      "group": "tash",
+      "fact": "Перепись 1917, кадр9: мулла, 60 лет. Не доказано тождество с одноимённым хатыпом.",
+      "sources": [
+        "tash",
+        "rodnov"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h89",
+      "name": "Габсамат Абдулкадыров",
+      "date": "1912–1913",
+      "place": "Верхний Ташбукан",
+      "group": "tash",
+      "fact": "Адрес-календарь 1912/1913: хатып Верхнего Ташбукана. Не доказано тождество Кабирову 1917.",
+      "sources": [
+        "rodnov",
+        "imam"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h90",
+      "name": "Гариф Кутлигильдин",
+      "date": "29 лет в 1920",
+      "place": "Верхняя Ташбуканово",
+      "group": "tash",
+      "fact": "Кыпчак с.646 №47, Р472/1/917: Гариф29; состав двора схож с 1917, имя отличается.",
+      "sources": [
+        "kyp"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h91",
+      "name": "Кутлугильда",
+      "date": "9 в 1834; 25 в 1850",
+      "place": "Нижний Ташбукан",
+      "group": "tash",
+      "fact": "1834 и 1850 Нижний Ташбукан, Кутлугильда 9→25. Родственная формула расходится; степень родства не установлена.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h92",
+      "name": "Латифа",
+      "date": "19 лет в 1850",
+      "place": "Нижний Ташбукан",
+      "group": "tash",
+      "fact": "1850 №15: жена Кутлугильды, 19.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h93",
+      "name": "Васифа[?]",
+      "date": "4 года в 1850",
+      "place": "Нижний Ташбукан",
+      "group": "tash",
+      "fact": "1850 №15: дочь Кутлугильды, 4; чтение спорное.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": [
+        "h91"
+      ]
+    },
+    {
+      "rid": "h94",
+      "name": "Мухамедзариф Сатлыков",
+      "date": "1912–1913",
+      "place": "Нижний Ташбукан",
+      "group": "tash",
+      "fact": "Хатып Нижнего Ташбукана в адрес-календаре 1912/1913; опись 1904–05 М. Сатлыкова — возможное совпадение.",
+      "sources": [
+        "rodnov",
+        "imam"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h95",
+      "name": "Мурсалим Псянчин",
+      "date": "1834",
+      "place": "Нижний Ташбукан",
+      "group": "tash",
+      "fact": "1834 №31 Нижний Ташбукан. Связь с Кутлугильдой по разночтению формул не доказана.",
+      "sources": [
+        "rev",
+        "inv"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h96",
+      "name": "Мухаммедгали Баймухаметович Кутлугильдин",
+      "date": "1881",
+      "place": "Старый Четырман",
+      "group": "sh",
+      "fact": "Юрматы с.815–816: опубликованная историческая шежере Карабаевых–Кутлугильдиных Старого Четырмана.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h97",
+      "name": "Гумар Зарифович Кутлугильдин",
+      "date": "1865/9–1920",
+      "place": "Старый Четырман",
+      "group": "sh",
+      "fact": "Юрматы с.815–816: опубликованная историческая шежере Карабаевых–Кутлугильдиных Старого Четырмана.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h98",
+      "name": "Ибниамин Гумарович Кутлугильдин",
+      "date": "1894",
+      "place": "Старый Четырман",
+      "group": "sh",
+      "fact": "Юрматы с.815–816: опубликованная историческая шежере Карабаевых–Кутлугильдиных Старого Четырмана.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h99",
+      "name": "Мухаметзариф Кутлугильдинович Карабаев",
+      "date": "1837–1900",
+      "place": "Старый Четырман",
+      "group": "sh",
+      "fact": "Юрматы с.815–816: опубликованная историческая шежере Карабаевых–Кутлугильдиных Старого Четырмана.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h100",
+      "name": "Мораптал (по шежере)",
+      "date": "XVIII век",
+      "place": "Айтуган",
+      "group": "sh",
+      "fact": "Историческая часть очерка «Еңмеш». Вторичная семейная схема, не первичная архивная запись.",
+      "sources": [
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h101",
+      "name": "Сәлиш (по шежере)",
+      "date": "1748–1831",
+      "place": "Айтуган",
+      "group": "sh",
+      "fact": "Историческая часть очерка «Еңмеш». Вторичная семейная схема, не первичная архивная запись.",
+      "sources": [
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h102",
+      "name": "Тойғон (по шежере)",
+      "date": "XVIII–XIX век",
+      "place": "Айтуган",
+      "group": "sh",
+      "fact": "Историческая часть очерка «Еңмеш». Вторичная семейная схема, не первичная архивная запись.",
+      "sources": [
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h103",
+      "name": "Исмәғил (по шежере)",
+      "date": "XVIII–XIX век",
+      "place": "Айтуган",
+      "group": "sh",
+      "fact": "Историческая часть очерка «Еңмеш». Вторичная семейная схема, не первичная архивная запись.",
+      "sources": [
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h104",
+      "name": "Ҡорбанғәле (по шежере)",
+      "date": "XVIII–XIX век",
+      "place": "Айтуган",
+      "group": "sh",
+      "fact": "Историческая часть очерка «Еңмеш». Вторичная семейная схема, не первичная архивная запись.",
+      "sources": [
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h105",
+      "name": "Кинйәғол (по шежере)",
+      "date": "XVIII–XIX век",
+      "place": "Айтуган",
+      "group": "sh",
+      "fact": "Историческая часть очерка «Еңмеш». Вторичная семейная схема, не первичная архивная запись.",
+      "sources": [
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h106",
+      "name": "Ғәли (по шежере)",
+      "date": "XVIII–XIX век",
+      "place": "Айтуган",
+      "group": "sh",
+      "fact": "Историческая часть очерка «Еңмеш». Вторичная семейная схема, не первичная архивная запись.",
+      "sources": [
+        "enmesh"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h107",
+      "name": "Давлет",
+      "date": "XVIII век",
+      "place": "Четырманова (историческое название)",
+      "group": "sh",
+      "fact": "Юрматы с.803–804: историческая шежере Булатовых. Отцовство Юмагужи и Бикбулата по шежере не удостоверено ревизией 1850.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h108",
+      "name": "Кускилде Давлетов",
+      "date": "XVIII век",
+      "place": "Четырманова (историческое название)",
+      "group": "sh",
+      "fact": "Юрматы с.803–804: историческая шежере Булатовых. Отцовство Юмагужи и Бикбулата по шежере не удостоверено ревизией 1850.",
+      "sources": [
+        "yurm"
+      ],
+      "relation": "",
+      "parents": []
+    },
+    {
+      "rid": "h109",
+      "name": "Кускильдин Сайфетдин Загретдинович",
+      "date": "1901",
+      "place": "Бала-Четырман",
+      "group": "other",
+      "fact": "Книга Памяти, том19 с.67: 1901, Бала-Четырман, красноармеец; пропал без вести в ноябре 1943. Не отождествлять с другими записями.",
+      "sources": [
+        "war"
+      ],
+      "relation": "",
+      "parents": []
+    }
+  ]
+};
+</script><script>'use strict';
+const H=window.HISTORY,by=new Map(H.records.map(x=>[x.rid,x])),$=id=>document.getElementById(id);
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let view='tree';
+const norm=x=>String(x).toLocaleLowerCase('ru').replace(/ё/g,'е');
+const card=r=>'<button class="card" data-id="'+esc(r.rid)+'"><strong>'+esc(r.name)+'</strong><small>'+esc(r.date)+' · '+esc(r.place)+'</small><span>'+esc(r.parents.length?'Историческая связь':'Историческая запись')+'</span></button>';
+function matches(r){return (!$('group').value||r.group===$('group').value)&&(!norm($('q').value.trim())||norm([r.name,r.place,r.date,r.fact].join(' ')).includes(norm($('q').value.trim())))}
+function depth(r,seen=new Set()){if(seen.has(r.rid))return 0;seen.add(r.rid);return r.parents.length?1+Math.max(...r.parents.map(id=>depth(by.get(id),new Set(seen)))):0}
+function source(s){return '<article class="source"><a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">'+esc(s.title)+'</a><p>'+esc(s.note)+'</p></article>'}
+function render(){const rows=H.records.filter(matches);if(view==='sources'){$('content').innerHTML='<div class="panel"><h2>Открытые источники</h2>'+Object.values(H.sources).map(source).join('')+'</div>';return}if(!rows.length){$('content').innerHTML='<p>Записей не найдено.</p>';return}if(view==='people'){$('content').innerHTML='<section class="panel"><h2>Найдено: '+rows.length+'</h2><div class="grid">'+rows.map(card).join('')+'</div></section>';return}
+$('content').innerHTML=H.groups.map(g=>{const rs=rows.filter(r=>r.group===g.id);if(!rs.length)return '';const max=Math.max(...rs.map(r=>depth(r)));return '<article class="panel"><h2>'+esc(g.title)+'</h2><p>'+esc(g.note)+'</p><div class="family-tree">'+Array.from({length:max+1},(_,i)=>{const a=rs.filter(r=>depth(r)===i);return a.length?'<div class="treelevel"><label>'+esc(i===0?'Отдельные записи / старшее поколение':'Связанные исторические записи · поколение '+(i+1))+'</label><div class="grid">'+a.map(card).join('')+'</div></div>':''}).join('')+'</div></article>'}).join('')}
+function show(id){const r=by.get(id);if(!r)return;const relations=[...r.parents.map(x=>({r:by.get(x),label:'Исторический родитель'})),...H.records.filter(x=>x.parents.includes(id)).map(x=>({r:x,label:'Исторический ребёнок'}))];$('detailBody').innerHTML='<h2 id="detailTitle">'+esc(r.name)+'</h2><p>'+esc(r.date)+' · '+esc(r.place)+'</p><p>'+esc(r.fact)+'</p>'+(r.relation?'<p>'+esc(r.relation)+'</p>':'')+(relations.length?'<div class="rel"><strong>Связанные исторические записи</strong><div class="grid">'+relations.map(x=>card(x.r)).join('')+'</div></div>':'')+'<h3>Открытые источники</h3>'+r.sources.map(id=>source(H.sources[id])).join('');if(!$('detail').open)$('detail').showModal();$('detail').scrollTop=0}
+$('counts').innerHTML='<span>'+H.records.length+' исторических карточек</span><span>'+H.groups.length+' групп</span><span>'+Object.keys(H.sources).length+' открытых источников</span>';
+$('group').innerHTML+=H.groups.map(g=>'<option value="'+esc(g.id)+'">'+esc(g.title)+'</option>').join('');
+$('q').oninput=render;$('group').onchange=render;$('close').onclick=()=>$('detail').close();
+document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.id)show(b.dataset.id);if(b.dataset.view){view=b.dataset.view;document.querySelectorAll('[data-view]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.view===view)));render()}});
+render();
+</script></body></html>
