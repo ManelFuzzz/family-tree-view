@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src blob: data:; frame-src blob:; connect-src 'self' blob:; font-src blob: data:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Закрытый семейный архив</title>
+<style id="loader-style">
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4efe5;color:#2f3d37;font:16px/1.6 system-ui,Arial,sans-serif;padding:24px}.load-card{width:min(100%,520px);border:1px solid #d6dacb;padding:42px 32px 32px;background:#fffdf7;box-shadow:0 12px 42px #233c2c14;border-radius:26px;text-align:center}.load-icon{width:64px;height:64px;display:grid;place-items:center;margin:0 auto 22px;background:#e4eedf;border-radius:21px;color:#294a36}.load-card h1{font-size:clamp(23px,6vw,32px);line-height:1.2;margin:0 0 16px}.load-card p{color:#566a5b;margin:0 auto 16px;font-size:16px}.load-card small{display:block;color:#6b7568;margin-top:24px}.load-progress{height:6px;border-radius:99px;background:#e7e9dd;overflow:hidden;margin:22px 0}.load-progress::after{content:'';display:block;width:40%;height:100%;background:#789777;border-radius:999px;animation:move 1.65s ease-in-out infinite alternate}.load-progress[hidden]{display:none}@keyframes move{to{transform:translateX(150%)}}.retry{display:none;border:0;border-radius:12px;padding:12px 20px;background:#345a42;color:#fff;font:inherit;cursor:pointer}.retry.visible{display:inline-block}@media(max-width:480px){.load-card{padding:34px 22px}.load-icon{margin-bottom:20px}}
+</style>
+</head>
+<body>
+<main class="load-card" id="archive-loader" aria-live="polite">
+<div class="load-icon" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 32 32" fill="none"><rect x="6.5" y="14" width="19" height="14" rx="3" stroke="currentColor" stroke-width="2"/><path d="M11 14V9a5 5 0 0 1 10 0v5M16 20v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
+<h1>Закрытый семейный архив</h1>
+<p id="load-message">Проверяем ссылку…</p>
+<div class="load-progress" id="load-progress" hidden></div>
+<button type="button" class="retry" id="retry">Попробовать ещё раз</button>
+<small>Откройте полную личную ссылку. Не передавайте её незнакомым людям.</small>
+</main>
+<script>
+'use strict';
+(() => {
+const msg=document.getElementById('load-message'),progress=document.getElementById('load-progress'),retry=document.getElementById('retry');
+retry.addEventListener('click',()=>location.reload());
+const fail=(text,canRetry=false)=>{msg.textContent=text;progress.hidden=true;retry.classList.toggle('visible',canRetry);};
+function decode64(s){const c=atob(s),a=new Uint8Array(c.length);for(let i=0;i<c.length;i++)a[i]=c.charCodeAt(i);return a;}
+function decodeKey(){let fragment=location.hash.slice(1);if(fragment.startsWith('key='))fragment=fragment.slice(4);if(!/^[A-Za-z0-9_-]{43}$/.test(fragment))return null;const arr=decode64(fragment.replace(/-/g,'+').replace(/_/g,'/')+'=');return arr.length===32?arr:null;}
+const te=new TextEncoder(),td=new TextDecoder('utf-8',{fatal:true});
+const urls=[];
+function makeURL(bytes,mime){const u=URL.createObjectURL(new Blob([bytes],{type:mime}));urls.push(u);return u;}
+function readText(f){return td.decode(decode64(f.data));}
+function appendScript(f){return new Promise((ok,err)=>{const s=document.createElement('script');s.src=makeURL(decode64(f.data),'text/javascript');s.onload=ok;s.onerror=()=>err(new Error('Cannot initialize archive script'));document.body.appendChild(s);});}
+function addCSS(f){return new Promise((ok,err)=>{const s=document.createElement('link');s.rel='stylesheet';s.href=makeURL(decode64(f.data),'text/css');s.onload=ok;s.onerror=()=>err(new Error('Cannot load archive styling'));document.head.appendChild(s);});}
+function rewriteAssetRefs(value,map,seen=new WeakSet()){
+ if(!value||typeof value!=='object'||seen.has(value))return;
+ seen.add(value);
+ for(const k of Object.keys(value)){const v=value[k];if(typeof v==='string'&&Object.prototype.hasOwnProperty.call(map,v))value[k]=map[v];else if(v&&typeof v==='object')rewriteAssetRefs(v,map,seen);}
+}
+async function openArchive(){
+ const keyBytes=decodeKey();if(!keyBytes){fail('Нужна полная личная ссылка. Попросите отправителя переслать её целиком.');return;}
+ if(!globalThis.crypto?.subtle){fail('Для открытия необходим современный браузер и защищённая HTTPS-ссылка.');return;}
+ msg.textContent='Загружаем зашифрованные материалы…';progress.hidden=false;
+ let buffer;
+ try {const response=await fetch(new URL('archive.bin',location.href),{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});if(!response.ok)throw new Error('Unavailable');buffer=new Uint8Array(await response.arrayBuffer());if(buffer.length<40||String.fromCharCode(...buffer.slice(0,4))!=='FAM1')throw new Error('Invalid archive');}
+ catch(e){keyBytes.fill(0);fail('Не удалось загрузить архив. Проверьте подключение к интернету и попробуйте ещё раз.',true);return;}
+ msg.textContent='Открываем семейное дерево…';
+ let pack;
+ try {const key=await crypto.subtle.importKey('raw',keyBytes,{name:'AES-GCM'},false,['decrypt']);keyBytes.fill(0);const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:buffer.slice(4,16),additionalData:te.encode('family-archive-v1'),tagLength:128},key,buffer.subarray(16));pack=JSON.parse(td.decode(clear));}
+ catch(e){keyBytes.fill(0);fail('Ключ не подходит или архив повреждён. Пожалуйста, откройте исходную полную ссылку.');return;}
+ try {
+  const files=pack.files;if(pack.format!==1||!files||typeof files!=='object')throw new Error('Invalid package');
+  const required=['index.html','style.css','data.js','tree-data.js','tree.js','app.js'];for(const f of required){if(!files[f]||typeof files[f].data!=='string')throw new Error('Incomplete archive');}
+  const assets=Object.create(null);for(const [path,f] of Object.entries(files)){if(!path.startsWith('assets/'))continue;if(!/^assets\/[A-Za-z0-9_.-]+$/.test(path))throw new Error('Asset name');let bytes=decode64(f.data),mime=f.mime||'application/octet-stream';if(path.endsWith('.html')){mime='text/html;charset=utf-8';const t=td.decode(bytes);const ref='<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; style-src \'unsafe-inline\'; font-src data:; script-src \'none\'; form-action \'none\'; base-uri \'none\'">';bytes=te.encode(/<head\b[^>]*>/i.test(t)?t.replace(/<head\b[^>]*>/i,x=>x+ref):'<!doctype html><html lang="ru"><head><meta charset="utf-8">'+ref+'</head><body>'+t+'</body></html>');}assets[path]=makeURL(bytes,mime);}
+  const parsed=new DOMParser().parseFromString(readText(files['index.html']),'text/html');parsed.querySelectorAll('script').forEach(el=>el.remove());
+  // Load original CSS before displaying its document body. No application assets are network paths.
+  await addCSS(files['style.css']);
+  document.getElementById('loader-style').remove();document.title=parsed.title;document.body.replaceChildren(...Array.from(parsed.body.childNodes).map(n=>document.importNode(n,true)));
+  await appendScript(files['data.js']);await appendScript(files['tree-data.js']);
+  if(!window.DATABASE)throw new Error('Archive data failed');rewriteAssetRefs(window.DATABASE,assets);
+  await appendScript(files['tree.js']);await appendScript(files['app.js']);
+  // Blob URLs belong to this session only. Retain them until page unload for linked scans/PDFs.
+  window.addEventListener('pagehide',e=>{if(!e.persisted)for(const u of urls)URL.revokeObjectURL(u);},{once:true});
+ } catch(e){for(const u of urls)URL.revokeObjectURL(u);document.title='Закрытый семейный архив';document.body.textContent='Не удалось показать дерево. Обновите страницу. Если проблема повторяется, попросите отправителя проверить ссылку.';}
+}
+openArchive();
+})();
+</script>
+</body>
+</html>
